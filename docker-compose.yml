@@ -6,7 +6,7 @@ x-logging: &default-logging
 
 volumes:
   postgres-lemmy-data:
-  postgres-wrapper-data:
+  postgres-backend-data:
   pictrs-data:
 
 networks:
@@ -14,39 +14,58 @@ networks:
     driver: bridge
 
 services:
-  we4us:
-    image: yashaswinisharma/we4us-react:v1.0
+  frontend:
+    image: node:20-alpine
+    container_name: frontend-dev
     ports:
       - "5173:5173"
-
+    volumes:
+      - ./we4us:/app
+    working_dir: /app
+    command: >
+      sh -c "npm install && npm run dev -- --host"
     depends_on:
-      - postgres-wrapper
+      - backend
       - lemmy
     networks:
       - we4us-network
     restart: unless-stopped
     logging: *default-logging
 
-  postgres-wrapper:
-    image: yashaswinisharma/we4us-phx:v1.0
+  backend:
+    image: elixir:1.17-alpine
+    container_name: backend-dev
     ports:
       - "4000:4000"
     environment:
-      - DATABASE_URL=ecto://postgres:postgres@postgres-wrapper-db/we4us_dev
-      - SECRET_KEY_BASE=Temp_Value
+      - DB_HOSTNAME=backend-db
+      - MIX_ENV=dev
       - LEMMY_API_URL=http://lemmy:8536/api/v3
+      - SECRET_KEY_BASE=this_is_a_secret_key_that_is_long_enough_to_work
     depends_on:
-      - postgres-wrapper-db
+      - backend-db
     networks:
       - we4us-network
     restart: unless-stopped
     logging: *default-logging
-    mem_limit: 2g
-
-  postgres-wrapper-db:
-    image: postgres:16-alpine
     volumes:
-      - postgres-wrapper-data:/var/lib/postgresql/data
+      - ./postgres-wrapper:/app
+    working_dir: /app
+    command: >
+      sh -c "apk add --no-cache inotify-tools git build-base &&
+             mix local.hex --force &&
+             mix local.rebar --force &&
+             mix deps.get &&
+             mix ecto.create &&
+             mix ecto.migrate &&
+             mix run priv/repo/seeds.exs &&
+             mix phx.server"
+
+  backend-db:
+    image: postgres:14-alpine
+    container_name: backend-db-dev
+    volumes:
+      - postgres-backend-data:/var/lib/postgresql/data
     environment:
       - POSTGRES_USER=postgres
       - POSTGRES_PASSWORD=postgres
@@ -146,4 +165,3 @@ services:
     logging: *default-logging
     networks:
       - we4us-network
-
